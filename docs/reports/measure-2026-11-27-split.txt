@@ -1,0 +1,37 @@
+# chat 측정 실행 기록 (프록시·워커 분리)
+date_utc: 2026-11-27T10:15:54Z
+commit: c26cd3d4112205d5a6f81b1cb6e04f94b4169e7a (crates 변경 0개)
+ruvent commit: 13918cb46ab1a06819df0303bc1015b1c9bc6599
+command: cargo test --release -p chat-server --test e2e -- --ignored measure --nocapture --test-threads=1
+
+    Finished `release` profile [optimized + debuginfo] target(s) in 14.36s
+     Running tests\e2e\main.rs (target\release\deps\e2e-b87613b83a0017e6.exe)
+
+running 2 tests
+test measure::measure_in_process ... MEASURE {"build":"release","burst_all_members_ms":28.9,"burst_deliveries_per_s":1385315.0,"burst_messages":2000,"create_round_trip":{"max_us":662,"n":100,"p50_us":423,"p90_us":524,"p99_us":596},"join_round_trip":{"max_us":840,"n":100,"p50_us":512,"p90_us":606,"p99_us":748},"leave_round_trip":{"max_us":801,"n":100,"p50_us":406,"p90_us":503,"p99_us":672},"liveness":{"interval_ms":200,"misses":2},"members":20,"mode":"in_process","note":"latency = from just before the sender queues `say` to the member's connection handing over the `message` frame; all clients and the clock are in this test process","paced_fanout_latency":{"max_us":737,"n":4000,"p50_us":343,"p90_us":417,"p99_us":492},"paced_messages":200,"ruvent_server_bin":null}
+ok
+test measure::measure_processes ...    Compiling ruvent v0.1.0 (F:\dev\ruvent\crates\ruvent)
+    Finished `release` profile [optimized + debuginfo] target(s) in 10.21s
+MEASURE {"build":"release","burst_all_members_ms":24.6,"burst_deliveries_per_s":1626724.0,"burst_messages":2000,"create_round_trip":{"max_us":1039,"n":100,"p50_us":641,"p90_us":743,"p99_us":804},"join_round_trip":{"max_us":937,"n":100,"p50_us":738,"p90_us":840,"p99_us":904},"leave_round_trip":{"max_us":959,"n":100,"p50_us":561,"p90_us":665,"p99_us":761},"liveness":{"interval_ms":200,"misses":2},"members":20,"mode":"processes","note":"latency = from just before the sender queues `say` to the member's connection handing over the `message` frame; all clients and the clock are in this test process","paced_fanout_latency":{"max_us":1559,"n":4000,"p50_us":406,"p90_us":468,"p99_us":520},"paced_messages":200,"ruvent_server_bin":"\\\\?\\F:\\dev\\ruvent\\target\\release\\ruvent-server.exe"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 18 filtered out; finished in 11.77s
+
+exit=0
+
+## ruvent-server binary that ran (sha256, after the run)
+fb760f063815043aee75730c1f048ec1bc56def0dffecc3f8c4ee3df08ef313c *../ruvent/target/release/ruvent-server.exe
+
+## TUI 손 확인 (세 프로세스 배치, Windows 터미널, release 빌드, 커밋 c26cd3d)
+ruvent-server deploy/ruvent-server.example.json, chat-worker deploy/chat-worker.example.json(liveness 5000 ms / 3회),
+chat-proxy deploy/chat-proxy.example.json --listen 127.0.0.1:7612, chat --server 127.0.0.1:7612 --profile <앨리스 프로필>.
+
+chat-worker 로그:
+2026-11-27T10:16:49.219530Z  INFO chat_server::worker: chat worker started epoch=523ee32b-ea06-4f43-925a-fe191d06c3ee lobby=01900000-0000-7000-8000-00000000c4a7
+chat-proxy 로그:
+2026-11-27T10:16:51.016118Z  INFO chat_server::proxy: chat proxy started addr=127.0.0.1:7612 proxy=01a21c81-fe43-76d5-b4b2-4409eb8295ce lobby=01900000-0000-7000-8000-00000000c4a7
+2026-11-27T10:16:57.458112Z  INFO chat_server::proxy::session: session opened peer=127.0.0.1:56876 client=47a9c034-e40c-48a6-8b9d-1ffbc55d5c9e session=01a21c82-1771-74f9-8924-987efbd8e369
+2026-11-27T10:17:21.548104Z  INFO chat_server::proxy::session: session closed client=47a9c034-e40c-48a6-8b9d-1ffbc55d5c9e session=01a21c82-1771-74f9-8924-987efbd8e369 end=Closed
+
+chat 은 방 목록 화면(채팅방 0개)을 그렸다. 키 입력은 보내지 못했다. 세션은 24초 유지되고 TUI 탭을 닫을 때 Closed 로 끝났다
+(워커의 핑에 응답하지 않았다면 15~20초에 Evicted 로 끝났다).
