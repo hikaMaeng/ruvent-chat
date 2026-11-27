@@ -55,6 +55,21 @@ ruvent-server 경로가 함께 들어 있다.
 | 이전 인스턴스의 명령, 두 번 처리된 명령 | `directory::tests::commands_of_another_instance_…`, `running_create_or_join_twice_…` |
 | 세션은 단계의 방·로비 변화를 답보다 먼저 받는다 | `directory::tests::the_answer_is_the_last_event_of_every_step` |
 
+## 측정 결과
+
+[reports/measure-2026-11-27.txt](reports/measure-2026-11-27.txt)에서 옮겼다. release 빌드, 한 기계의 루프백, 참가자 20명, 클라이언트와 시계는 모두 시험 프로세스 안이다.
+지연은 발신자가 `say`를 큐에 넣기 직전부터 참가자 연결이 `message` 프레임을 넘겨줄 때까지다.
+
+| 항목 | 내장(embedded) | 원격(ruvent-server 프로세스) |
+| --- | --- | --- |
+| 메시지 팬아웃 지연 p50 / p99 / 최대(µs, 4000건) | 372 / 495 / 540 | 481 / 601 / 630 |
+| 2000개 연속 전송이 20명 모두에게 닿기까지(ms) | 28.3 | 29.5 |
+| `join` 왕복 p50 / p99(µs, 100건) | 503 / 623 | 918 / 1063 |
+| `create` 왕복 p50 / p99(µs, 100건) | 434 / 533 | 850 / 1048 |
+| `leave` 왕복 p50 / p99(µs, 100건) | 418 / 532 | 712 / 886 |
+
+방 명령은 착수용 이벤트 → 워커 → 완료의 후속 발송으로 한 바퀴를 돌아 원격에서 내장의 두 배 가까이 걸린다. 메시지는 발송 하나라 차이가 작다.
+
 ## 측정에서 찾은 결함
 
 처음 측정(release, 참가자 20, 발신자 하나가 2000개 연속 전송)에서 두 모드 모두 발신자가 `bye{slow}`로 끊겼다. 발신자 쪽 기록에는 `sent` 답 2000개가
@@ -76,5 +91,5 @@ ruvent-server 경로가 함께 들어 있다.
 
 | 파일 | 내용 |
 | --- | --- |
-| [reports/test-2026-11-27-chat.txt](reports/test-2026-11-27-chat.txt) | fmt, clippy, 전체 시험 출력 |
-| [reports/measure-2026-11-27.txt](reports/measure-2026-11-27.txt) | 측정 출력(내장·원격) |
+| [reports/test-2026-11-27-chat.txt](reports/test-2026-11-27-chat.txt) | fmt, clippy, 전체 시험 출력. 커밋 `d14992e`: fmt·clippy 통과, 시험 76 통과·0 실패·2 무시(측정). 76 = chat-client 18 + chat-protocol 10 + chat-server 단위 34 + 종단 14 |
+| [reports/measure-2026-11-27.txt](reports/measure-2026-11-27.txt) | 측정 출력(내장·원격), 실행한 ruvent-server의 sha256, TUI 손 확인 로그 |

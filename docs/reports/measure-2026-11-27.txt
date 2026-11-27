@@ -1,0 +1,29 @@
+# chat 측정 실행 기록
+date_utc: 2026-11-27T08:21:44Z
+commit: d14992e171fc54aafd7cf0719d4f1d2866cbba1a (변경 0개)
+ruvent commit: 13918cb46ab1a06819df0303bc1015b1c9bc6599
+command: cargo test --release -p chat-server --test e2e -- --ignored measure --nocapture --test-threads=1
+
+    Finished `release` profile [optimized + debuginfo] target(s) in 16.62s
+     Running tests\e2e\main.rs (target\release\deps\e2e-7677cff4416cf4fa.exe)
+
+running 2 tests
+test measure::measure_embedded ... MEASURE {"build":"release","burst_all_members_ms":28.3,"burst_deliveries_per_s":1414212.0,"burst_messages":2000,"create_round_trip":{"max_us":538,"n":100,"p50_us":434,"p90_us":492,"p99_us":533},"join_round_trip":{"max_us":654,"n":100,"p50_us":503,"p90_us":572,"p99_us":623},"leave_round_trip":{"max_us":540,"n":100,"p50_us":418,"p90_us":479,"p99_us":532},"liveness":{"interval_ms":200,"misses":2},"members":20,"mode":"embedded","note":"latency = from just before the sender queues `say` to the member's connection handing over the `message` frame; all clients and the clock are in this test process","paced_fanout_latency":{"max_us":540,"n":4000,"p50_us":372,"p90_us":430,"p99_us":495},"paced_messages":200,"ruvent_server_bin":null}
+ok
+test measure::measure_remote ...    Compiling ruvent-protocol v0.1.0 (F:\dev\ruvent\crates\ruvent-protocol)
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.94s
+MEASURE {"build":"release","burst_all_members_ms":29.5,"burst_deliveries_per_s":1356502.0,"burst_messages":2000,"create_round_trip":{"max_us":1108,"n":100,"p50_us":850,"p90_us":935,"p99_us":1048},"join_round_trip":{"max_us":1095,"n":100,"p50_us":918,"p90_us":1007,"p99_us":1063},"leave_round_trip":{"max_us":894,"n":100,"p50_us":712,"p90_us":818,"p99_us":886},"liveness":{"interval_ms":200,"misses":2},"members":20,"mode":"remote","note":"latency = from just before the sender queues `say` to the member's connection handing over the `message` frame; all clients and the clock are in this test process","paced_fanout_latency":{"max_us":630,"n":4000,"p50_us":481,"p90_us":546,"p99_us":601},"paced_messages":200,"ruvent_server_bin":"\\\\?\\F:\\dev\\ruvent\\target\\release\\ruvent-server.exe"}
+ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 14 filtered out; finished in 11.51s
+
+exit=0
+
+## ruvent-server binary that ran (sha256, after the run)
+6458fcde92fb95213681a91c1049dbf820ff8b8464a8d553d70a13e6d7ba9abc *../ruvent/target/release/ruvent-server.exe
+
+## TUI 손 확인 (Windows 터미널, 기본 설정 liveness 5000 ms / 3회, release 빌드)
+chat-server --listen 127.0.0.1:7611 로그:
+2026-11-27T08:19:34.372853Z  INFO chat_server::gateway::session: session opened peer=127.0.0.1:53907 client=47a9c034-e40c-48a6-8b9d-1ffbc55d5c9e session=01a21c16-9f64-7238-b44a-dde8b71e272e
+2026-11-27T08:20:40.712308Z  INFO chat_server::gateway::session: session closed client=47a9c034-e40c-48a6-8b9d-1ffbc55d5c9e session=01a21c16-9f64-7238-b44a-dde8b71e272e end=Closed
+프로필이 있는 chat 은 방 목록 화면(채팅방 0개)을, 프로필이 없는 chat 은 닉네임 화면을 그렸다. 키 입력은 보내지 못했다. 세션은 66초 유지되고 탭을 닫을 때 Closed 로 끝났다(무응답이면 15~20초에 PingTimeout).

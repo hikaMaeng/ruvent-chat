@@ -1,0 +1,150 @@
+# chat 검증 실행 기록
+date_utc: 2026-11-27T08:21:07Z
+commit: d14992e171fc54aafd7cf0719d4f1d2866cbba1a (작업 트리 깨끗함: 1개 변경)
+ruvent commit: 13918cb46ab1a06819df0303bc1015b1c9bc6599
+rustc: rustc 1.96.0 (ac68faa20 2026-05-25)
+host: MINGW64_NT-10.0-26300 3.4.10-87d57229.x86_64
+
+## cargo fmt --all --check
+exit=0
+
+## cargo clippy --workspace --all-targets -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.22s
+exit=0
+
+## cargo test --workspace
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.93s
+     Running unittests src\lib.rs (target\debug\deps\chat_client-d010e61556596fe7.exe)
+
+running 18 tests
+test model::tests::leaving_clears_the_room_and_bye_closes ... ok
+test model::tests::joining_shows_the_members_by_card_and_presence_updates_them ... ok
+test model::tests::lobby_changes_apply_in_revision_order_and_old_ones_are_ignored ... ok
+test model::tests::the_log_keeps_only_the_newest_lines ... ok
+test profile::tests::bad_nicknames_are_refused ... ok
+test profile::tests::every_new_profile_has_its_own_uuid_even_with_the_same_nickname ... ok
+test model::tests::messages_of_other_rooms_are_ignored_and_mine_are_marked ... ok
+test tui::app::tests::long_lines_wrap_by_terminal_columns ... ok
+test tui::app::tests::key_releases_are_ignored_and_ctrl_c_quits_with_a_bye ... ok
+test tui::app::tests::an_empty_nickname_is_refused_on_screen_and_nothing_is_saved ... ok
+test tui::app::tests::a_later_run_reuses_the_saved_identity_without_asking ... ok
+test tui::app::tests::a_bye_from_the_server_ends_the_chat_with_the_reason_on_screen ... ok
+test profile::tests::a_broken_file_is_an_error_not_a_silent_new_identity ... ok
+test profile::tests::a_saved_profile_loads_back_unchanged ... ok
+test tui::app::tests::n_opens_a_title_prompt_and_enter_creates_the_room ... ok
+test tui::app::tests::the_lobby_lists_rooms_and_enter_joins_the_selected_one_with_the_nickname_as_card ... ok
+test tui::app::tests::in_a_room_enter_says_and_slash_leave_or_esc_leaves ... ok
+test tui::app::tests::the_first_run_asks_for_a_nickname_saves_it_with_a_new_uuid_and_connects ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\main.rs (target\debug\deps\chat-957f94e9424da72a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\chat_protocol-5ceec1419da05407.exe)
+
+running 10 tests
+test events::tests::dispatch_types_are_not_claimable_types ... ok
+test frame::tests::the_wire_shape_is_tagged_snake_case ... ok
+test line::tests::decode_accepts_a_line_with_or_without_its_newline ... ok
+test frame::tests::an_unknown_tag_is_an_error_not_a_default ... ok
+test events::tests::a_command_round_trips ... ok
+test frame::tests::every_up_frame_round_trips ... ok
+test frame::tests::every_down_frame_round_trips ... ok
+test line::tests::an_unfinished_last_line_is_dropped ... ok
+test line::tests::lines_split_on_newline_and_drop_a_carriage_return ... ok
+test line::tests::a_line_at_the_limit_passes_and_one_past_it_fails_even_across_buffer_refills ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\deps\chat_server-075f149b5f4f5cf5.exe)
+
+running 34 tests
+test config::tests::the_liveness_defaults_are_a_five_second_round_and_three_misses ... ok
+test config::tests::an_empty_file_is_the_defaults ... ok
+test gateway::validate::tests::only_v7_room_ids_pass ... ok
+test config::tests::remote_mode_reads_servers_and_defaults_the_token_variable ... ok
+test gateway::view::tests::a_room_being_entered_is_subscribed_first_and_its_events_dropped_until_the_answer ... ok
+test config::tests::wrong_values_are_refused_with_the_key_named ... ok
+test gateway::validate::tests::cards_and_texts_are_bounded_in_bytes ... ok
+test gateway::validate::tests::titles_are_trimmed_and_bounded_in_characters_not_bytes ... ok
+test directory::tests::commands_of_another_instance_change_nothing ... ok
+test gateway::view::tests::leaving_unsubscribes_and_the_lobby_and_answers_always_pass ... ok
+test gateway::view::tests::moving_to_another_room_unsubscribes_the_old_one_after_the_answer ... ok
+test gateway::view::tests::one_enter_at_a_time ... ok
+test directory::tests::unknown_rooms_and_leaving_nothing_are_errors ... ok
+test gateway::view::tests::rejoining_the_current_room_needs_no_new_subscription ... ok
+test liveness::tests::a_late_answer_to_an_older_round_still_counts_for_that_round ... ok
+test liveness::tests::a_silent_client_is_evicted_at_the_round_after_its_last_allowed_miss ... ok
+test directory::tests::create_puts_the_creator_in_the_room_in_the_same_step ... ok
+test liveness::tests::answers_to_rounds_never_sent_or_older_ones_change_nothing ... ok
+test directory::tests::join_tells_the_room_and_the_lobby_and_answers_with_every_member ... ok
+test directory::tests::hello_answers_with_the_room_list_on_the_session_channel ... ok
+test directory::tests::a_second_hello_of_the_same_uuid_ends_the_first_session ... ok
+test directory::tests::a_closed_connection_is_a_leave_too ... ok
+test liveness::tests::answering_keeps_a_client_forever ... ok
+test directory::tests::the_server_tells_clients_apart_by_uuid_only_two_equal_cards_are_two_members ... ok
+test directory::tests::the_last_explicit_leave_removes_the_room ... ok
+test directory::tests::the_answer_is_the_last_event_of_every_step ... ok
+test directory::tests::every_lobby_change_raises_the_revision_by_one ... ok
+test liveness::tests::skipped_rounds_count_as_one_ping ... ok
+test directory::tests::a_ping_timeout_takes_the_client_out_and_an_emptied_room_away ... ok
+test directory::tests::moving_out_of_a_shared_room_is_announced_there_as_moved ... ok
+test directory::tests::a_client_is_in_one_room_at_a_time_joining_another_leaves_the_first ... ok
+test gateway::view::tests::a_refused_enter_drops_the_early_subscription ... ok
+test directory::tests::running_create_or_join_twice_changes_nothing_the_second_time ... ok
+test liveness::tests::the_ticker_raises_one_round_per_interval ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\main.rs (target\debug\deps\chat_server-30b49e3e127b663a.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\e2e\main.rs (target\debug\deps\e2e-9269b7cb9da40373.exe)
+
+running 16 tests
+test measure::measure_embedded ... ignored, a measurement; run on purpose
+test measure::measure_remote ... ignored, a measurement; run on purpose
+test in_process::shutdown_says_bye_to_every_client ... ok
+test scenarios::a_killed_server_closes_every_connection ... ok
+test scenarios::entering_another_room_leaves_the_first ... ok
+test scenarios::the_last_explicit_leave_removes_the_room ... ok
+test scenarios::bad_requests_are_answered_and_bad_frames_end_the_connection ... ok
+test scenarios::connecting_shows_the_room_list_and_create_enters_the_creator_at_once ... ok
+test scenarios::two_clients_talk_both_ways_at_the_same_time ... ok
+test scenarios::the_same_uuid_connecting_again_ends_the_first_connection ... ok
+test scenarios::a_dropped_connection_leaves_at_once ... ok
+test scenarios::the_server_tells_clients_apart_by_uuid_and_lets_nicknames_collide ... ok
+test scenarios::a_sender_flooding_the_room_stays_connected_and_every_member_gets_everything ... ok
+test remote::without_its_event_server_the_chat_server_refuses_to_start ... ok
+test scenarios::a_client_that_stops_answering_pings_is_removed_and_so_is_the_room_it_empties ... ok
+    Finished `release` profile [optimized + debuginfo] target(s) in 9.36s
+test remote::the_chat_works_the_same_over_a_ruvent_server_process ... ok
+
+test result: ok. 14 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 11.26s
+
+   Doc-tests chat_client
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests chat_protocol
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests chat_server
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+exit=0
