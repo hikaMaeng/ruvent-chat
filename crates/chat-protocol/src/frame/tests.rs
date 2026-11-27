@@ -33,7 +33,7 @@ fn every_down_frame_round_trips() {
     let room = Uuid::now_v7();
     let info = RoomInfo { id: room, title: "general".into(), members: 2 };
     for frame in [
-        Down::Welcome { client, rev: 3, rooms: vec![info.clone()], liveness: Liveness { interval_ms: 5000, misses: 3 } },
+        Down::Welcome { client, epoch: Uuid::new_v4(), rev: 3, rooms: vec![info.clone()], liveness: Liveness { interval_ms: 5000, misses: 3 } },
         Down::Reply { req: 1, body: ReplyBody::Rooms { rev: 3, rooms: vec![info.clone()] } },
         Down::Reply { req: 2, body: ReplyBody::Joined { room: info.clone(), members: vec![MemberCard { client, card: "a".into() }] } },
         Down::Reply { req: 3, body: ReplyBody::Left { room } },
@@ -44,7 +44,8 @@ fn every_down_frame_round_trips() {
         Down::Presence { room, client, card: "a".into(), kind: PresenceKind::Joined },
         Down::Presence { room, client, card: "a".into(), kind: PresenceKind::Left { reason: LeaveReason::PingTimeout } },
         Down::Message { room, from: client, card: "a".into(), text: "hi".into() },
-        Down::Ping { round: 7 },
+        Down::Ping { round: 7, epoch: Uuid::new_v4() },
+        Down::Bye { reason: ByeReason::Restarted },
         Down::Bye { reason: ByeReason::Superseded },
     ] {
         round_trip(frame);

@@ -4,31 +4,43 @@ const LIVENESS: Liveness = Liveness { interval_ms: 5000, misses: 3 };
 
 struct T {
     dir: Directory,
-    instance: Uuid,
+    epoch: Uuid,
     lobby: Uuid,
+    /// The proxy `connect` uses.
+    proxy: Uuid,
 }
 
 fn setup() -> T {
-    let instance = Uuid::new_v4();
+    let epoch = Uuid::new_v4();
     let lobby = Uuid::now_v7();
-    T { dir: Directory::new(instance, lobby, LIVENESS), instance, lobby }
+    T { dir: Directory::new(epoch, lobby, LIVENESS), epoch, lobby, proxy: Uuid::now_v7() }
 }
 
-/// A connected client: its uuid and its session channel.
+/// A connected client: its uuid, its session channel and its proxy.
 #[derive(Clone, Copy)]
 struct C {
     id: Uuid,
     session: Uuid,
+    proxy: Uuid,
+}
+
+fn frames(outs: &[Out]) -> Vec<(Uuid, u16, Down)> {
+    outs.iter().map(|o| (o.channel, o.event_type, o.frame())).collect()
 }
 
 impl T {
     fn run(&mut self, c: C, req: u64, op: Op) -> Vec<(Uuid, u16, Down)> {
-        let outs = self.dir.apply(c.session, Command { instance: self.instance, client: c.id, req, op });
-        outs.iter().map(|o| (o.channel, o.event_type, o.frame())).collect()
+        let outs = self.dir.apply(c.session, Command { proxy: c.proxy, client: c.id, req, op });
+        frames(&outs)
     }
 
     fn connect(&mut self) -> C {
-        let c = C { id: Uuid::new_v4(), session: Uuid::now_v7() };
+        let proxy = self.proxy;
+        self.connect_via(proxy)
+    }
+
+    fn connect_via(&mut self, proxy: Uuid) -> C {
+        let c = C { id: Uuid::new_v4(), session: Uuid::now_v7(), proxy };
         let out = self.run(c, 0, Op::Hello);
         assert!(matches!(out.last(), Some((s, REPLY, Down::Welcome { .. })) if *s == c.session));
         c
@@ -65,12 +77,13 @@ fn hello_answers_with_the_room_list_on_the_session_channel() {
     let mut t = setup();
     let a = t.connect();
     let room = t.create(a, "general");
-    let b = C { id: Uuid::new_v4(), session: Uuid::now_v7() };
+    let b = C { id: Uuid::new_v4(), session: Uuid::now_v7(), proxy: t.proxy };
     let out = t.run(b, 0, Op::Hello);
     assert_eq!(out.len(), 1);
     match &out[0] {
-        (session, REPLY, Down::Welcome { client, rev, rooms, liveness }) => {
+        (session, REPLY, Down::Welcome { client, epoch, rev, rooms, liveness }) => {
             assert_eq!(*session, b.session);
+            assert_eq!(*epoch, t.epoch);
             assert_eq!(*client, b.id);
             assert_eq!(*rev, 1);
             assert_eq!(rooms, &vec![RoomInfo { id: room, title: "general".into(), members: 1 }]);
@@ -198,7 +211,7 @@ fn a_second_hello_of_the_same_uuid_ends_the_first_session() {
     let mut t = setup();
     let a = t.connect();
     let room = t.create(a, "general");
-    let again = C { id: a.id, session: Uuid::now_v7() };
+    let again = C { id: a.id, session: Uuid::now_v7(), proxy: Uuid::now_v7() };
     let out = t.run(again, 0, Op::Hello);
     assert!(out.iter().any(|(ch, ty, d)| *ch == a.session && *ty == END && *d == Down::Bye { reason: ByeReason::Superseded }));
     assert!(t.lobby_changes(&out).iter().any(|(_, c)| *c == LobbyChange::Remove { room }), "the room emptied");
@@ -211,13 +224,85 @@ fn a_second_hello_of_the_same_uuid_ends_the_first_session() {
     assert!(matches!(&listed[..], [(_, REPLY, Down::Reply { req: 6, body: ReplyBody::Rooms { .. } })]));
 }
 
+/// A proxy answering every round as `proxy` would.
+fn alive(t: &mut T, proxy: Uuid) {
+    let round = t.dir.round();
+    t.dir.apply(proxy, Command { proxy, client: Uuid::nil(), req: 0, op: Op::Alive { round } });
+}
+
 #[test]
-fn commands_of_another_instance_change_nothing() {
+fn every_tick_pings_the_lobby_with_the_round_and_the_epoch() {
     let mut t = setup();
-    let a = t.connect();
-    let outs = t.dir.apply(a.session, Command { instance: Uuid::new_v4(), client: a.id, req: 1, op: Op::Create { room: Uuid::now_v7(), title: "x".into(), card: String::new() } });
-    assert!(outs.is_empty());
-    assert!(t.dir.rooms().is_empty());
+    for round in 1..=3 {
+        let out = frames(&t.dir.tick());
+        assert_eq!(out, vec![(t.lobby, PING, Down::Ping { round, epoch: t.epoch })]);
+    }
+}
+
+#[test]
+fn a_proxy_that_stops_answering_takes_its_clients_out_and_their_empty_rooms_away() {
+    let mut t = setup();
+    let (live, dying) = (Uuid::now_v7(), Uuid::now_v7());
+    let a = t.connect_via(live);
+    let b = t.connect_via(dying);
+    let c = t.connect_via(dying);
+    let shared = t.create(a, "shared");
+    t.run(b, 1, Op::Join { room: shared, card: "b".into() });
+    let alone = t.create(c, "alone");
+    // Both answer two rounds; then `dying` goes quiet.
+    for _ in 0..2 {
+        t.dir.tick();
+        alive(&mut t, live);
+        alive(&mut t, dying);
+    }
+    let misses = u64::from(LIVENESS.misses);
+    let mut evicted = Vec::new();
+    for n in 1..=misses + 1 {
+        let out = frames(&t.dir.tick());
+        alive(&mut t, live);
+        if out.len() > 1 {
+            evicted = out;
+            assert_eq!(n, misses + 1, "removed at the tick after {misses} unanswered rounds");
+            break;
+        }
+    }
+    assert_eq!(presence(&evicted), vec![(shared, b.id, PresenceKind::Left { reason: LeaveReason::PingTimeout })]);
+    assert!(t.lobby_changes(&evicted).iter().any(|(_, ch)| *ch == LobbyChange::Remove { room: alone }));
+    assert!(matches!(evicted.last(), Some((_, PING, _))), "the ping comes after the removals");
+    assert_eq!(t.dir.members(shared), vec![a.id]);
+    assert_eq!(t.dir.connected(), 1);
+    assert_eq!(t.dir.proxies(), 1);
+}
+
+#[test]
+fn a_proxy_is_given_misses_rounds_from_when_it_was_first_seen() {
+    let mut t = setup();
+    for _ in 0..5 {
+        t.dir.tick();
+    }
+    let late = t.connect_via(Uuid::now_v7());
+    t.create(late, "r");
+    for _ in 0..LIVENESS.misses {
+        assert_eq!(t.dir.tick().len(), 1, "only the ping");
+    }
+    assert!(t.dir.tick().len() > 1, "silent since it was first seen: removed");
+}
+
+#[test]
+fn an_answer_to_a_round_not_pinged_yet_does_not_buy_time() {
+    let mut t = setup();
+    let p = Uuid::now_v7();
+    let c = t.connect_via(p);
+    t.create(c, "r");
+    t.dir.apply(p, Command { proxy: p, client: Uuid::nil(), req: 0, op: Op::Alive { round: 1_000 } });
+    let mut removed_at = None;
+    for n in 1..=10 {
+        if t.dir.tick().len() > 1 {
+            removed_at = Some(n);
+            break;
+        }
+    }
+    assert_eq!(removed_at, Some(u64::from(LIVENESS.misses) + 1));
 }
 
 #[test]

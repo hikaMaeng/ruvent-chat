@@ -1,16 +1,17 @@
-//! `chat-server [--config <file.json>] [--listen <addr>]`
+//! `chat-proxy [--config <file.json>] [--listen <addr>]` — the chat server TUI clients connect to.
 //!
 //! Prints `LISTENING <addr>` on stdout once clients can connect. Logs go to
 //! stderr (`RUST_LOG`, default `info`). Ctrl-C says goodbye to every client and stops.
 
-use chat_server::ChatServer;
-use chat_server::config::ServerConfig;
+use chat_server::backend;
+use chat_server::config::ProxyConfig;
+use chat_server::proxy::ChatProxy;
 use clap::Parser;
 use std::io::Write;
 use std::process::ExitCode;
 
 #[derive(Parser)]
-#[command(about = "The chat server: TCP gateway and room directory over ruvent")]
+#[command(about = "The chat proxy: the chat server TUI clients connect to")]
 struct Args {
     /// A JSON configuration file. Without it every value is its default.
     #[arg(long)]
@@ -29,37 +30,32 @@ async fn main() -> ExitCode {
         .init();
     let args = Args::parse();
     let mut config = match &args.config {
-        Some(path) => match std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display())).and_then(|text| ServerConfig::from_json(&text)) {
+        Some(path) => match std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display())).and_then(|text| ProxyConfig::from_json(&text)) {
             Ok(config) => config,
             Err(error) => {
-                eprintln!("chat-server: {error}");
+                eprintln!("chat-proxy: {error}");
                 return ExitCode::from(2);
             }
         },
-        None => ServerConfig::default(),
+        None => ProxyConfig::default(),
     };
     if let Some(listen) = args.listen {
         config.listen = listen;
     }
-    let server = match ChatServer::start(config, &|name| std::env::var(name).ok()).await {
-        Ok(server) => server,
+    let started = match backend::connect(&config.events, &|name| std::env::var(name).ok()) {
+        Ok((connector, servers)) => ChatProxy::start(&config, connector, &servers).await,
+        Err(error) => Err(error),
+    };
+    let proxy = match started {
+        Ok(proxy) => proxy,
         Err(error) => {
-            eprintln!("chat-server: {error}");
+            eprintln!("chat-proxy: {error}");
             return ExitCode::FAILURE;
         }
     };
-    println!("LISTENING {}", server.local_addr());
+    println!("LISTENING {}", proxy.local_addr());
     let _ = std::io::stdout().flush();
-    let failed = tokio::select! {
-        _ = tokio::signal::ctrl_c() => None,
-        why = server.engine_stopped() => Some(why),
-    };
-    server.shutdown().await;
-    match failed {
-        None => ExitCode::SUCCESS,
-        Some(why) => {
-            eprintln!("chat-server: {why}");
-            ExitCode::FAILURE
-        }
-    }
+    let _ = tokio::signal::ctrl_c().await;
+    proxy.shutdown().await;
+    ExitCode::SUCCESS
 }

@@ -33,9 +33,11 @@ pub enum Up {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Down {
-    /// The answer to `hello`: the room list at directory revision `rev` and the liveness rule.
+    /// The answer to `hello`: the room list at directory revision `rev` and the
+    /// liveness rule. `epoch` names the chat worker instance that holds the directory.
     Welcome {
         client: Uuid,
+        epoch: Uuid,
         rev: u64,
         rooms: Vec<RoomInfo>,
         liveness: Liveness,
@@ -67,9 +69,11 @@ pub enum Down {
         card: String,
         text: String,
     },
-    /// The global liveness ping. Answer with `pong` of the same round.
+    /// The global liveness ping, sent by the chat worker through every proxy.
+    /// Answer with `pong` of the same round. `epoch` is the worker instance.
     Ping {
         round: u64,
+        epoch: Uuid,
     },
     /// The server ends the connection.
     Bye {
@@ -149,6 +153,8 @@ pub enum ByeReason {
     /// A frame the server could not accept.
     Protocol,
     Shutdown,
+    /// The chat worker restarted; the rooms this connection was in are gone.
+    Restarted,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

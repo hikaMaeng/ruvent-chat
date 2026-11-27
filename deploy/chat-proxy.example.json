@@ -1,0 +1,9 @@
+{
+  "listen": "127.0.0.1:7600",
+  "events": {
+    "servers": [
+      "127.0.0.1:7400"
+    ],
+    "token_env": "CHAT_EVENTS_TOKEN"
+  }
+}

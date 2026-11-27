@@ -6,7 +6,7 @@ fn info(id: Uuid, title: &str, members: u32) -> RoomInfo {
 }
 
 fn welcome(rev: u64, rooms: Vec<RoomInfo>) -> Down {
-    Down::Welcome { client: Uuid::nil(), rev, rooms, liveness: Liveness { interval_ms: 1, misses: 1 } }
+    Down::Welcome { client: Uuid::nil(), epoch: Uuid::nil(), rev, rooms, liveness: Liveness { interval_ms: 1, misses: 1 } }
 }
 
 #[test]

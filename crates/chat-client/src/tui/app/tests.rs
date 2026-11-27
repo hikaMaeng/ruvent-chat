@@ -39,7 +39,7 @@ fn connected(name: &str, rooms: Vec<RoomInfo>) -> App {
     typing(&mut app, "앨리스");
     app.on_key(press(KeyCode::Enter));
     app.on_connected();
-    app.on_event(Event::Frame(Down::Welcome { client: app.profile.as_ref().unwrap().client, rev: 1, rooms, liveness: Liveness { interval_ms: 1, misses: 1 } }));
+    app.on_event(Event::Frame(Down::Welcome { client: app.profile.as_ref().unwrap().client, epoch: Uuid::nil(), rev: 1, rooms, liveness: Liveness { interval_ms: 1, misses: 1 } }));
     app
 }
 

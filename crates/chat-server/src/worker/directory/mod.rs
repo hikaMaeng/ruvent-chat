@@ -1,8 +1,8 @@
 //! The room directory: who is in which room.
 //!
-//! [`Directory`] is a pure state machine: a command in, the dispatch events to
-//! send out. No clock, no task, no socket. [`worker`] runs it as a ruvent worker
-//! that takes the `COMMAND` events one at a time.
+//! [`Directory`] is a pure state machine: a command or a tick in, the dispatch
+//! events to send out. No clock, no task, no socket. [`super`] runs it as a
+//! ruvent worker that takes the `COMMAND` and `TICK` events one at a time.
 //!
 //! The rules (the requirement, line by line):
 //!
@@ -15,10 +15,13 @@
 //!   emptied it: `leave`, a closed connection, a ping timeout, a new
 //!   connection of the same uuid.
 //! * A command from a session that is no longer the client's (`stale`) changes nothing.
+//! * Every tick is one round of the global liveness ping: `ping{round}` goes to
+//!   the lobby, which every proxy and every session listens to. A proxy answers
+//!   with `alive{round}`. A proxy that leaves `misses` rounds in a row
+//!   unanswered is taken as dead, and all its clients leave (`ping_timeout`).
+//!   Each proxy judges its own clients' `pong`s and sends `gone` for the silent ones.
 
-pub mod worker;
-
-use chat_protocol::events::{Command, END, LOBBY, Op, PRESENCE, REPLY};
+use chat_protocol::events::{Command, END, LOBBY, Op, PING, PRESENCE, REPLY};
 use chat_protocol::line::encode;
 use chat_protocol::{ByeReason, Down, ErrorCode, LeaveReason, Liveness, LobbyChange, MemberCard, PresenceKind, ReplyBody, RoomInfo, Uuid};
 use std::collections::{BTreeMap, HashMap};
@@ -40,17 +43,20 @@ impl Out {
 
 /// | state | key | scope | lifetime | bound | cleared by |
 /// | --- | --- | --- | --- | --- | --- |
-/// | `rooms` | room uuid (= its ruvent channel) → title, members (client uuid → card) | this server instance | `create` ~ the step its last member leaves | rooms with at least one member ≤ connected clients | [`Directory::leave_room`] |
-/// | `clients` | client uuid → session channel, room | this server instance | `hello` ~ `gone` or a newer `hello` | connected clients | `gone` (the gateway sends it when a session ends for any reason) |
-/// | `rev` | — | this instance | process | u64 | never; rises by one per lobby change |
+/// | `rooms` | room uuid (= its ruvent channel) → title, members (client uuid → card) | this worker instance | `create` ~ the step its last member leaves | rooms with at least one member ≤ connected clients | [`Directory::leave_room`] |
+/// | `clients` | client uuid → session channel, proxy, room | this worker instance | `hello` ~ `gone`, a newer `hello`, or its proxy declared dead | connected clients | `gone` (a proxy sends it when a session ends for any reason), [`Directory::tick`] |
+/// | `proxies` | proxy id → last round it answered | this worker instance | its first command ~ `misses` unanswered rounds | live proxies + proxies dying | [`Directory::tick`] |
+/// | `rev`, `round` | — | this instance | process | u64 | never; rise by one per lobby change / tick |
 #[derive(Debug)]
 pub struct Directory {
-    instance: Uuid,
+    epoch: Uuid,
     lobby: Uuid,
     liveness: Liveness,
     rev: u64,
+    round: u64,
     rooms: BTreeMap<Uuid, Room>,
     clients: HashMap<Uuid, Client>,
+    proxies: HashMap<Uuid, u64>,
 }
 
 #[derive(Debug)]
@@ -62,17 +68,27 @@ struct Room {
 #[derive(Debug)]
 struct Client {
     session: Uuid,
+    proxy: Uuid,
     room: Option<Uuid>,
 }
 
 impl Directory {
-    /// `lobby` is the channel every session listens to for room list changes.
-    pub fn new(instance: Uuid, lobby: Uuid, liveness: Liveness) -> Directory {
-        Directory { instance, lobby, liveness, rev: 0, rooms: BTreeMap::new(), clients: HashMap::new() }
+    /// `epoch` is this worker instance; `lobby` is the channel every proxy and
+    /// session listens to for room list changes and pings.
+    pub fn new(epoch: Uuid, lobby: Uuid, liveness: Liveness) -> Directory {
+        Directory { epoch, lobby, liveness, rev: 0, round: 0, rooms: BTreeMap::new(), clients: HashMap::new(), proxies: HashMap::new() }
     }
 
-    pub fn instance(&self) -> Uuid {
-        self.instance
+    pub fn epoch(&self) -> Uuid {
+        self.epoch
+    }
+
+    pub fn round(&self) -> u64 {
+        self.round
+    }
+
+    pub fn proxies(&self) -> usize {
+        self.proxies.len()
     }
 
     pub fn rooms(&self) -> Vec<RoomInfo> {
@@ -91,16 +107,24 @@ impl Directory {
         self.clients.len()
     }
 
-    /// Applies one command that arrived on `session`'s channel.
+    /// Applies one command that arrived on `session`'s channel (for `alive`, the proxy's channel).
     pub fn apply(&mut self, session: Uuid, command: Command) -> Vec<Out> {
         let mut out = Vec::new();
-        if command.instance != self.instance {
-            return out;
-        }
-        let Command { client, req, op, .. } = command;
-        if let Op::Hello = op {
-            self.hello(session, client, &mut out);
-            return out;
+        let Command { proxy, client, req, op } = command;
+        match op {
+            Op::Alive { round } => {
+                // A proxy can only answer a round that was pinged.
+                let round = round.min(self.round);
+                let last = self.proxies.entry(proxy).or_insert(round);
+                *last = (*last).max(round);
+                return out;
+            }
+            Op::Hello => {
+                self.proxies.entry(proxy).or_insert(self.round);
+                self.hello(session, proxy, client, &mut out);
+                return out;
+            }
+            _ => {}
         }
         if self.clients.get(&client).is_none_or(|c| c.session != session) {
             if !matches!(op, Op::Gone { .. }) {
@@ -109,7 +133,7 @@ impl Directory {
             return out;
         }
         match op {
-            Op::Hello => {}
+            Op::Hello | Op::Alive { .. } => {}
             Op::List => out.push(reply(session, req, ReplyBody::Rooms { rev: self.rev, rooms: self.rooms() })),
             Op::Create { room, title, card } => self.create(session, client, req, room, title, card, &mut out),
             Op::Join { room, card } => self.join(session, client, req, room, card, &mut out),
@@ -128,7 +152,27 @@ impl Directory {
         out
     }
 
-    fn hello(&mut self, session: Uuid, client: Uuid, out: &mut Vec<Out>) {
+    /// One round of the global liveness ping: proxies silent for `misses`
+    /// rounds lose all their clients, then `ping{round}` goes to the lobby.
+    pub fn tick(&mut self) -> Vec<Out> {
+        let mut out = Vec::new();
+        self.round += 1;
+        let misses = u64::from(self.liveness.misses);
+        let pinged = self.round - 1;
+        let dead: Vec<Uuid> = self.proxies.iter().filter(|(_, last)| pinged.saturating_sub(**last) >= misses).map(|(proxy, _)| *proxy).collect();
+        for proxy in dead {
+            self.proxies.remove(&proxy);
+            let clients: Vec<Uuid> = self.clients.iter().filter(|(_, c)| c.proxy == proxy).map(|(id, _)| *id).collect();
+            for client in clients {
+                self.leave_room(client, LeaveReason::PingTimeout, &mut out);
+                self.clients.remove(&client);
+            }
+        }
+        out.push(Out { channel: self.lobby, event_type: PING, payload: encode(&Down::Ping { round: self.round, epoch: self.epoch }) });
+        out
+    }
+
+    fn hello(&mut self, session: Uuid, proxy: Uuid, client: Uuid, out: &mut Vec<Out>) {
         if let Some(old) = self.clients.get(&client).map(|c| c.session)
             && old != session
         {
@@ -136,8 +180,8 @@ impl Directory {
             out.push(Out { channel: old, event_type: END, payload: encode(&Down::Bye { reason: ByeReason::Superseded }) });
         }
         let room = self.clients.get(&client).filter(|c| c.session == session).and_then(|c| c.room);
-        self.clients.insert(client, Client { session, room });
-        out.push(Out { channel: session, event_type: REPLY, payload: encode(&Down::Welcome { client, rev: self.rev, rooms: self.rooms(), liveness: self.liveness }) });
+        self.clients.insert(client, Client { session, proxy, room });
+        out.push(Out { channel: session, event_type: REPLY, payload: encode(&Down::Welcome { client, epoch: self.epoch, rev: self.rev, rooms: self.rooms(), liveness: self.liveness }) });
     }
 
     #[allow(clippy::too_many_arguments)]

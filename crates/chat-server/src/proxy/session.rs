@@ -5,11 +5,11 @@
 //! go into a bounded queue, and a client whose queue is full is disconnected.
 
 use super::Shared;
+use super::liveness::{Tick, Watch};
+use super::validate;
 use super::view::{Action, Route, View};
-use crate::gateway::validate;
-use crate::liveness::{Tick, Watch};
 use bytes::Bytes;
-use chat_protocol::events::{COMMAND, Command, MESSAGE, Op, REPLY};
+use chat_protocol::events::{COMMAND, Command, MESSAGE, Op, PING, REPLY};
 use chat_protocol::line::{ReadError, decode, encode, read_line};
 use chat_protocol::{ByeReason, Down, ErrorCode, LeaveReason, PROTOCOL_VERSION, ReplyBody, Up, Uuid};
 use ruvent::{Channel, Envelope};
@@ -45,6 +45,8 @@ enum End {
     Detached,
     /// The directory ended the session: the same uuid connected again.
     Superseded,
+    /// A ping came from another worker instance than the one that welcomed this session.
+    Restarted,
     Shutdown,
 }
 
@@ -56,16 +58,18 @@ impl End {
             End::Protocol => Some(ByeReason::Protocol),
             End::Slow | End::Detached => Some(ByeReason::Slow),
             End::Shutdown => Some(ByeReason::Shutdown),
+            End::Restarted => Some(ByeReason::Restarted),
         }
     }
 
     /// The `gone` reason, or `None` when the directory needs no word (it already
-    /// moved on, or the whole server is stopping).
+    /// moved on, the worker that knew the session is gone, or the proxy is
+    /// stopping and the worker will notice through the missing `alive`s).
     fn gone(self) -> Option<LeaveReason> {
         match self {
             End::Closed | End::Protocol | End::Slow | End::Detached => Some(LeaveReason::Disconnected),
             End::Evicted => Some(LeaveReason::PingTimeout),
-            End::Superseded | End::Shutdown => None,
+            End::Superseded | End::Restarted | End::Shutdown => None,
         }
     }
 }
@@ -178,20 +182,19 @@ pub(crate) async fn run(shared: Arc<Shared>, stream: TcpStream) {
         }
     };
     tracing::info!(%peer, %client, session = %session_id, "session opened");
-    let mut rounds = shared.rounds.clone();
     let mut shutdown = shared.shutdown.clone();
-    let round = *rounds.borrow_and_update();
-    let mut session = Session { view: View::new(session_id, Uuid::from_bytes(shared.lobby.0)), watch: Watch::new(shared.misses, round), shared, client, session: session_id, member, out };
+    let mut session = Session { view: View::new(session_id, Uuid::from_bytes(shared.lobby.0)), watch: None, epoch: None, shared, client, session: session_id, member, out };
 
     let end = if !session.command(0, Op::Hello).await {
         End::Shutdown
     } else {
         loop {
             // Biased: the session's outgoing side first. Events reaching this
-            // member are forwarded before the next client frame is read, so a
-            // client sending fast waits on its own socket (TCP back-pressure)
-            // instead of letting its member buffer overflow. Found by the burst
-            // measurement: with a fair select, 2000 `say`s in a row detached the sender.
+            // member (pings included) are forwarded before the next client frame
+            // is read, so a client sending fast waits on its own socket (TCP
+            // back-pressure) instead of letting its member buffer overflow. Found
+            // by the burst measurement: with a fair select, 2000 `say`s in a row
+            // detached the sender.
             tokio::select! {
                 biased;
                 _ = shutdown.changed() => break End::Shutdown,
@@ -200,17 +203,6 @@ pub(crate) async fn run(shared: Arc<Shared>, stream: TcpStream) {
                     // The fan-out detached this member (its buffer filled) or stopped.
                     None => break if *session.shared.shutdown.borrow() { End::Shutdown } else { End::Detached },
                 },
-                changed = rounds.changed() => {
-                    if changed.is_err() {
-                        break End::Shutdown;
-                    }
-                    let round = *rounds.borrow_and_update();
-                    match session.watch.tick(round) {
-                        Tick::Ping(round) => if !session.out.frame(&Down::Ping { round }) { break End::Slow },
-                        Tick::Evict => break End::Evicted,
-                        Tick::Nothing => {}
-                    }
-                }
                 frame = incoming.recv() => match frame {
                     Some(Incoming::Frame(up)) => if let Some(end) = session.on_up(up).await { break end },
                     Some(Incoming::Bad(why)) => {
@@ -248,7 +240,10 @@ struct Session {
     client: Uuid,
     session: Uuid,
     view: View,
-    watch: Watch,
+    /// From the `welcome` on: the client's liveness, by the worker's `misses`.
+    watch: Option<Watch>,
+    /// The worker instance that welcomed this session.
+    epoch: Option<Uuid>,
     member: Member,
     out: Outbox,
 }
@@ -256,7 +251,7 @@ struct Session {
 impl Session {
     /// Registers a directory command on this session's channel. `false`: the event servers refused or closed.
     async fn command(&self, req: u64, op: Op) -> bool {
-        let command = Command { instance: self.shared.instance, client: self.client, req, op };
+        let command = Command { proxy: self.shared.proxy, client: self.client, req, op };
         match self.shared.producer.send(Envelope::claimable(channel(self.session), COMMAND, command.to_bytes())).await {
             Ok(_) => true,
             Err(error) => {
@@ -305,7 +300,9 @@ impl Session {
                 (!self.out.frame(&Down::Reply { req, body: ReplyBody::Sent })).then_some(End::Slow)
             }
             Up::Pong { round } => {
-                self.watch.pong(round);
+                if let Some(watch) = self.watch.as_mut() {
+                    watch.pong(round);
+                }
                 None
             }
             Up::Bye => Some(End::Closed),
@@ -332,8 +329,26 @@ impl Session {
         None
     }
 
+    /// The worker's global ping: forward it and judge the client, or notice the worker restarted.
+    fn on_ping(&mut self, event: &Envelope) -> Option<End> {
+        let Ok(Down::Ping { round, epoch }) = decode::<Down>(&event.payload) else { return None };
+        // Before the welcome the session has no rule yet; the next round counts.
+        let (Some(welcomed), Some(watch)) = (self.epoch, self.watch.as_mut()) else { return None };
+        if welcomed != epoch {
+            return Some(End::Restarted);
+        }
+        match watch.tick(round) {
+            Tick::Ping(_) => (!self.out.push(event.payload.clone())).then_some(End::Slow),
+            Tick::Evict => Some(End::Evicted),
+            Tick::Nothing => None,
+        }
+    }
+
     async fn on_event(&mut self, event: &Envelope) -> Option<End> {
         let id = Uuid::from_bytes(event.channel.0);
+        if event.event_type == PING && event.channel == self.shared.lobby {
+            return self.on_ping(event);
+        }
         let route = self.view.route(id, event.event_type);
         if route == Route::Drop {
             return None;
@@ -346,6 +361,10 @@ impl Session {
         }
         if id == self.session && event.event_type == REPLY {
             let Ok(frame) = decode::<Down>(&event.payload) else { return None };
+            if let Down::Welcome { epoch, liveness, .. } = &frame {
+                self.epoch = Some(*epoch);
+                self.watch = Some(Watch::new(liveness.misses));
+            }
             for action in self.view.on_reply(&frame) {
                 match action {
                     Action::Subscribe(room) => {

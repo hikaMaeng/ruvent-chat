@@ -69,6 +69,7 @@ pub fn bye_text(reason: ByeReason) -> &'static str {
         ByeReason::Slow => "수신이 너무 느려 끊겼다",
         ByeReason::Protocol => "서버가 받을 수 없는 프레임을 보내 끊겼다",
         ByeReason::Shutdown => "서버가 종료되었다",
+        ByeReason::Restarted => "채팅 워커가 재시작되어 연결이 끊겼다",
     }
 }
 

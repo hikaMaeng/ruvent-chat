@@ -1,5 +1,5 @@
-//! What the end-to-end tests share: the real `chat-server` process (and a real
-//! `ruvent-server` for remote mode), and a test client on the same
+//! What the end-to-end tests share: the real programs as child processes
+//! (`ruvent-server`, `chat-worker`, `chat-proxy`), and a test client on the same
 //! `chat_client::net` connection the TUI uses.
 
 #![allow(dead_code)]
@@ -57,43 +57,6 @@ impl Drop for Proc {
     }
 }
 
-pub struct ChatProc {
-    pub proc: Proc,
-    pub addr: String,
-}
-
-/// The default scenario configuration (embedded engine, fast liveness).
-pub fn embedded_config() -> serde_json::Value {
-    serde_json::json!({ "liveness": { "interval_ms": INTERVAL_MS, "misses": MISSES } })
-}
-
-/// Starts `chat-server --config <file> --listen 127.0.0.1:0` and waits for its `LISTENING` line.
-pub fn start_chat(name: &str, config: serde_json::Value, env: &[(&str, &str)]) -> ChatProc {
-    let dir = scratch(name);
-    let config_path = dir.join("chat.json");
-    std::fs::write(&config_path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
-    let log = dir.join("chat-server.log");
-    let err = std::fs::File::create(&log).unwrap();
-    let mut command = Command::new(env!("CARGO_BIN_EXE_chat-server"));
-    command.args(["--config", config_path.to_str().unwrap(), "--listen", "127.0.0.1:0"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(err);
-    for (k, v) in env {
-        command.env(k, v);
-    }
-    let mut child = command.spawn().expect("start chat-server");
-    let stdout = child.stdout.take().unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(addr) = line.strip_prefix("LISTENING ") {
-                let _ = tx.send(addr.to_owned());
-            }
-        }
-    });
-    let proc = Proc { child, log };
-    let addr = rx.recv_timeout(WAIT).unwrap_or_else(|_| panic!("chat-server did not print LISTENING; log:\n{}", proc.log_text()));
-    ChatProc { proc, addr }
-}
-
 /// The ruvent checkout next to this one.
 pub fn ruvent_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../ruvent").canonicalize().expect("../ruvent next to this repository")
@@ -126,9 +89,29 @@ fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
-/// A volatile `ruvent-server` on a free port, one credential with every method the chat server uses.
-pub fn start_ruvent(name: &str) -> (Proc, String) {
-    let dir = scratch(name);
+/// Starts `program args…` (logs to `<dir>/<name>.log`) and waits for a stdout
+/// line starting with `ready`; returns the rest of that line.
+fn spawn_ready(dir: &Path, name: &str, program: &Path, args: &[&str], ready: &'static str) -> (Proc, String) {
+    let log = dir.join(format!("{name}.log"));
+    let err = std::fs::File::create(&log).unwrap();
+    let mut child =
+        Command::new(program).args(args).env("CHAT_EVENTS_TOKEN", RUVENT_TOKEN).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(err).spawn().unwrap_or_else(|e| panic!("start {name}: {e}"));
+    let stdout = child.stdout.take().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(rest) = line.strip_prefix(ready) {
+                let _ = tx.send(rest.to_owned());
+            }
+        }
+    });
+    let proc = Proc { child, log };
+    let rest = rx.recv_timeout(WAIT).unwrap_or_else(|_| panic!("{name} did not print {ready:?}; log:\n{}", proc.log_text()));
+    (proc, rest)
+}
+
+/// A volatile `ruvent-server` on a free port, one credential with every method the chat uses.
+pub fn start_ruvent(dir: &Path) -> (Proc, String) {
     let addr = format!("127.0.0.1:{}", free_port());
     let config = serde_json::json!({
         "listen": addr,
@@ -153,11 +136,74 @@ pub fn start_ruvent(name: &str) -> (Proc, String) {
     (proc, addr)
 }
 
-pub fn remote_config(ruvent: &str) -> serde_json::Value {
-    serde_json::json!({
-        "events": { "mode": "remote", "servers": [ruvent], "token_env": "CHAT_EVENTS_TOKEN" },
-        "liveness": { "interval_ms": INTERVAL_MS, "misses": MISSES }
-    })
+/// A running proxy process.
+pub struct ProxyProc {
+    pub proc: Proc,
+    pub addr: String,
+}
+
+/// The three programs: one ruvent-server, one chat-worker, proxies.
+pub struct Stack {
+    pub dir: PathBuf,
+    pub ruvent: Proc,
+    pub ruvent_addr: String,
+    pub worker: Proc,
+    pub proxies: Vec<ProxyProc>,
+    /// Extra proxy configuration, merged into every proxy's file.
+    pub proxy_extra: serde_json::Value,
+}
+
+impl Stack {
+    /// ruvent-server, chat-worker with the fast liveness rule, one chat-proxy.
+    pub fn start(name: &str) -> Stack {
+        Stack::start_with(name, serde_json::json!({}))
+    }
+
+    pub fn start_with(name: &str, proxy_extra: serde_json::Value) -> Stack {
+        let dir = scratch(name);
+        let (ruvent, ruvent_addr) = start_ruvent(&dir);
+        let worker = start_worker(&dir, &ruvent_addr, 0);
+        let mut stack = Stack { dir, ruvent, ruvent_addr, worker, proxies: Vec::new(), proxy_extra };
+        stack.add_proxy();
+        stack
+    }
+
+    /// The first proxy's address.
+    pub fn addr(&self) -> String {
+        self.proxies[0].addr.clone()
+    }
+
+    /// Starts one more proxy; returns its index.
+    pub fn add_proxy(&mut self) -> usize {
+        let n = self.proxies.len();
+        let mut config = serde_json::json!({ "events": { "servers": [self.ruvent_addr] } });
+        if let (Some(config), Some(extra)) = (config.as_object_mut(), self.proxy_extra.as_object()) {
+            config.extend(extra.clone());
+        }
+        let path = self.dir.join(format!("proxy-{n}.json"));
+        std::fs::write(&path, serde_json::to_vec_pretty(&config).unwrap()).unwrap();
+        let program = Path::new(env!("CARGO_BIN_EXE_chat-proxy"));
+        let (proc, addr) = spawn_ready(&self.dir, &format!("chat-proxy-{n}"), program, &["--config", path.to_str().unwrap(), "--listen", "127.0.0.1:0"], "LISTENING ");
+        self.proxies.push(ProxyProc { proc, addr });
+        n
+    }
+
+    /// Kills the worker and starts a new one (a new epoch, an empty directory).
+    pub fn restart_worker(&mut self, n: usize) {
+        self.worker.kill();
+        self.worker = start_worker(&self.dir, &self.ruvent_addr, n);
+    }
+}
+
+pub fn worker_config(ruvent: &str) -> serde_json::Value {
+    serde_json::json!({ "events": { "servers": [ruvent] }, "liveness": { "interval_ms": INTERVAL_MS, "misses": MISSES } })
+}
+
+fn start_worker(dir: &Path, ruvent: &str, n: usize) -> Proc {
+    let path = dir.join(format!("worker-{n}.json"));
+    std::fs::write(&path, serde_json::to_vec_pretty(&worker_config(ruvent)).unwrap()).unwrap();
+    let program = Path::new(env!("CARGO_BIN_EXE_chat-worker"));
+    spawn_ready(dir, &format!("chat-worker-{n}"), program, &["--config", path.to_str().unwrap()], "WORKING ").0
 }
 
 /// A test client: the TUI's connection, plus waiting helpers.

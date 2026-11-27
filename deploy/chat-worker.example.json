@@ -1,0 +1,12 @@
+{
+  "events": {
+    "servers": [
+      "127.0.0.1:7400"
+    ],
+    "token_env": "CHAT_EVENTS_TOKEN"
+  },
+  "liveness": {
+    "interval_ms": 5000,
+    "misses": 3
+  }
+}

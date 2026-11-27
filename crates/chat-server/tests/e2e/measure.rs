@@ -1,8 +1,9 @@
 //! Measurements, not assertions: how long a message takes to reach a room's
-//! members, and how long create/join take, in both event server modes.
+//! members, and how long create/join take, with the worker and proxy in this
+//! process and as separate processes behind a ruvent-server.
 //!
 //! Run: `cargo test --release -p chat-server --test e2e -- --ignored measure --nocapture`.
-//! Each run prints one `MEASURE {json}` line per mode and writes the same JSON
+//! Each run prints one `MEASURE {json}` line per arrangement and writes the same JSON
 //! to `target/e2e-measure/<mode>.json`. The JSON carries every knob it ran with.
 
 use crate::support::*;
@@ -109,20 +110,21 @@ fn record(result: &serde_json::Value) {
     std::fs::write(dir.join(format!("{}.json", result["mode"].as_str().unwrap())), serde_json::to_vec_pretty(result).unwrap()).unwrap();
 }
 
+/// Worker and proxy in this process over an engine in this process (SDK `Local`): no event server hop.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement; run on purpose"]
-async fn measure_embedded() {
-    let server = start_chat("measure-embedded", embedded_config(), &[]);
-    let result = tokio::time::timeout(Duration::from_secs(300), run("embedded", &server.addr, None)).await.expect("measurement finished");
+async fn measure_in_process() {
+    let stack = crate::in_process::InProcess::start().await;
+    let result = tokio::time::timeout(Duration::from_secs(300), run("in_process", &stack.addr, None)).await.expect("measurement finished");
     record(&result);
 }
 
+/// The deployment shape: ruvent-server, chat-worker and chat-proxy as three processes.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "a measurement; run on purpose"]
-async fn measure_remote() {
-    let (_ruvent, ruvent_addr) = start_ruvent("measure-remote");
-    let server = start_chat("measure-remote", remote_config(&ruvent_addr), &[("CHAT_EVENTS_TOKEN", RUVENT_TOKEN)]);
+async fn measure_processes() {
+    let stack = Stack::start("measure-processes");
     let bin = ruvent_server_bin().display().to_string();
-    let result = tokio::time::timeout(Duration::from_secs(300), run("remote", &server.addr, Some(bin))).await.expect("measurement finished");
+    let result = tokio::time::timeout(Duration::from_secs(300), run("processes", &stack.addr(), Some(bin))).await.expect("measurement finished");
     record(&result);
 }

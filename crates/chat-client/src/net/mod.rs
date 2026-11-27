@@ -109,7 +109,7 @@ pub async fn connect(addr: &str, client: Uuid, options: Options) -> io::Result<(
             match read_line(&mut reader, &mut buf, options.frame_bytes).await {
                 Ok(true) => match decode::<Down>(&buf) {
                     Ok(frame) => {
-                        if let (true, Down::Ping { round }) = (answering.load(Ordering::Relaxed), &frame) {
+                        if let (true, Down::Ping { round, .. }) = (answering.load(Ordering::Relaxed), &frame) {
                             let _ = pong.try_send(Up::Pong { round: *round });
                         }
                         if events_tx.send(Event::Frame(frame)).await.is_err() {
