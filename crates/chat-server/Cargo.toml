@@ -1,0 +1,37 @@
+[package]
+name = "chat-server"
+description = "The chat server: a TCP gateway (the ruvent proxy of this project) and the room directory worker, over an embedded ruvent engine or remote ruvent servers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "chat-server"
+path = "src/main.rs"
+
+[dependencies]
+chat-protocol.workspace = true
+ruvent.workspace = true
+ruvent-client.workspace = true
+ruvent-proxy.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+bytes.workspace = true
+parking_lot.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+clap.workspace = true
+
+[dev-dependencies]
+chat-client.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "e2e"
+path = "tests/e2e/main.rs"

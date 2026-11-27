@@ -1,0 +1,10 @@
+{
+  "listen": "127.0.0.1:7400",
+  "credentials": [
+    {
+      "name": "chat",
+      "token": "chat-secret-change-me",
+      "methods": ["register_claimable", "register_dispatch", "claim", "complete", "delete", "subscribe", "unsubscribe"]
+    }
+  ]
+}

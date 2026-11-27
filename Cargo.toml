@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+
+[workspace.dependencies]
+chat-protocol = { path = "crates/chat-protocol" }
+chat-client = { path = "crates/chat-client" }
+# ruvent is not published; it is a sibling checkout (F:\dev\ruvent).
+ruvent = { path = "../ruvent/crates/ruvent" }
+ruvent-client = { path = "../ruvent/crates/ruvent-client" }
+ruvent-proxy = { path = "../ruvent/crates/ruvent-proxy" }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "fs", "io-util"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+bytes = "=1.12.1"
+futures-util = "=0.3.34"
+parking_lot = "=0.13.0"
+uuid = { version = "=1.29.3", features = ["v4", "v7", "serde"] }
+tracing = "=0.1.44"
+tracing-subscriber = { version = "=0.3.23", features = ["env-filter"] }
+clap = { version = "=4.6.7", features = ["derive"] }
+ratatui = "=0.30.2"
+crossterm = { version = "=0.29.0", features = ["event-stream"] }
+dirs = "=7.0.0"
+unicode-width = "=0.2.2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+await_holding_lock = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+[profile.release]
+debug = 1

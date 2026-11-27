@@ -1,0 +1,19 @@
+[package]
+name = "chat-protocol"
+description = "What the chat server, its directory worker and the TUI client agree on: client frames (one JSON object per line), the line reader, and the event types and command payloads carried over ruvent."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "rt"] }
